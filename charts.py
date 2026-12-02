@@ -9,7 +9,8 @@ is the difference between a chart that is missing and one that is quietly wrong.
 from typing import NamedTuple
 
 # Start with tickets needing attention, then trends and commitments.
-SECTIONS = ("Attention today", "Flow over time", "Commitments", "Retrospective")
+SECTIONS = ("Attention today", "Flow over time", "Commitments", "Retrospective",
+            "Year in review")
 
 # Optional-field charts are held to a lower bar than always-available ones: a
 # field most tickets skip is still worth showing with a caveat, where an
@@ -1212,3 +1213,67 @@ CHARTS.insert(0, Chart(
            FROM classified""",
 ))
 WINDOW_EXEMPT["attention_counts"] = "all currently open work, including older tickets"
+
+
+# One calendar year, chosen with the year control (default: the latest year with
+# finished work). Counts come with the keys behind them, so each number can be
+# checked in the tracker. Keys only: no titles, which can name things that do not
+# belong on a shared page. See the `finished` view for what finished means.
+_IN_YEAR = "year(t.ts) = (SELECT year FROM review_year)"
+_YEAR_CAPTION = " Covers the chosen calendar year and ignores the since window."
+_YEAR_CHARTS = [
+    Chart(
+        key="year_finished", section="Year in review", title="Finished tickets by type",
+        kind="table", options={"headers": ["type", "finished", "keys"], "sortable": True},
+        caption="Tickets whose last move into the final status fell in the year and that "
+                "are still there. Epics are the Epic row. Not the same as tickets touched "
+                "in the year." + _YEAR_CAPTION,
+        sql="""SELECT type, count(*) AS finished, string_agg(key, ', ' ORDER BY key) AS keys
+               FROM finished_in_year GROUP BY type ORDER BY finished DESC, type""",
+    ),
+    Chart(
+        key="year_cycle_time", section="Year in review", title="Median time to finish",
+        kind="table", options={"headers": ["median_days", "tickets", "keys"], "sortable": True},
+        caption="Days from first entering the start status to resolution, for tickets "
+                "finished in the year. Tickets that never entered the start status or have "
+                "no resolution date are not in it, so the count can be lower than the "
+                "finished total."
+                + _YEAR_CAPTION,
+        sql="""SELECT round(median(c.cycle_days), 1) AS median_days, count(*) AS tickets,
+                      string_agg(f.key, ', ' ORDER BY f.key) AS keys
+               FROM finished_in_year f JOIN cycle_times c USING (key)
+               HAVING count(*) > 0""",
+    ),
+    Chart(
+        key="year_reviews", section="Year in review", title="Reviews",
+        kind="table", options={"headers": ["reviews", "tickets", "keys"], "sortable": True},
+        caption="Status transitions out of the review status. A ticket sent back and "
+                "reviewed again counts each time. Not split by person: the report "
+                "does not compare individuals." + _YEAR_CAPTION,
+        sql=f"""SELECT count(*) AS reviews, count(DISTINCT t.key) AS tickets,
+                       string_agg(DISTINCT t.key, ', ' ORDER BY t.key) AS keys
+                FROM transitions t
+                WHERE t.from_status = (SELECT review_status FROM sync_state) AND {_IN_YEAR}
+                HAVING count(*) > 0""",
+    ),
+    Chart(
+        key="year_people", section="Year in review", title="People who moved tickets",
+        kind="table", options={"headers": ["people"], "sortable": True},
+        caption="Distinct people who made at least one status transition. A count only, "
+                "no names." + _YEAR_CAPTION,
+        sql=f"""SELECT count(DISTINCT t.author_id) AS people FROM transitions t
+                WHERE {_IN_YEAR} AND t.author_id IS NOT NULL
+                HAVING count(*) > 0""",
+    ),
+    Chart(
+        key="year_months", section="Year in review", title="Finished tickets by month",
+        kind="table", options={"headers": ["month", "finished", "keys"], "sortable": True},
+        caption="The first row is the busiest month; ties are listed in calendar order."
+                + _YEAR_CAPTION,
+        sql="""SELECT strftime(finished_at, '%Y-%m') AS month, count(*) AS finished,
+                      string_agg(key, ', ' ORDER BY key) AS keys
+               FROM finished_in_year GROUP BY 1 ORDER BY finished DESC, month""",
+    ),
+]
+CHARTS.extend(_YEAR_CHARTS)
+WINDOW_EXEMPT.update({c.key: "covers the chosen calendar year" for c in _YEAR_CHARTS})

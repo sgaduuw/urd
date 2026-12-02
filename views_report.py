@@ -72,6 +72,14 @@ def flags_from(args, project, con):
     except SystemExit as exc:
         problems.append(str(exc))
 
+    # Absent keeps whatever is stored; present but empty goes back to the default.
+    year = args.get("year")
+    if year is not None:
+        try:
+            urd.set_report_year(con, year.strip())
+        except SystemExit as exc:
+            problems.append(str(exc))
+
     # No validator to fail: a checkbox cannot offer a name the mirror does not
     # hold, and a hand-typed one that matches nothing empties the report under
     # a header that names it.
@@ -86,6 +94,7 @@ def flags_from(args, project, con):
 
     return {"since": since, "epics": epics, "components": components,
             "offered": urd.components_present(con),
+            "year": urd.stored_report_year(con),
             "tiers": tiers, "problems": problems}
 
 
@@ -152,6 +161,8 @@ def _controls(project, flags, others):
         f' placeholder="YYYY-MM-DD"></label>'
         f'<label>exclude epic <input name="exclude_epic"'
         f' value="{render.esc(",".join(flags["epics"]))}"></label>'
+        f'<label>year <input name="year" value="{render.esc(flags["year"])}"'
+        f' placeholder="latest"></label>'
         f'<label>threshold <input name="threshold" placeholder="default=0.40"></label>'
         f'{_component_boxes(flags)}'
         f'<button type="submit">Apply</button>'

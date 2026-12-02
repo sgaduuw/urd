@@ -22,8 +22,9 @@ def test_a_parameter_does_not_change_the_stored_default():
     registry = test_helpers.registry()
     project = test_helpers.synced(registry)
     before = urd.load_scope(project.con)["report_since"]
-    test_helpers.client(registry).get("/alpha/?since=2030-01-01")
+    test_helpers.client(registry).get("/alpha/?since=2030-01-01&year=2030")
     assert urd.load_scope(project.con)["report_since"] == before
+    assert urd.stored_report_year(project.con) == ""
 
 
 def test_a_bad_parameter_is_reported_and_the_page_still_renders():
@@ -41,7 +42,7 @@ def test_the_page_offers_controls_for_every_flag():
     registry = test_helpers.registry()
     test_helpers.synced(registry)
     body = test_helpers.client(registry).get("/alpha/").get_data(as_text=True)
-    for control in ("since", "exclude_epic", "threshold"):
+    for control in ("since", "exclude_epic", "threshold", "year"):
         assert f'name="{control}"' in body, control
     assert 'method="get"' in body
 
@@ -260,7 +261,7 @@ def test_save_as_default_persists_every_filter():
     project = test_helpers.synced(registry)
     response = test_helpers.client(registry).post("/alpha/defaults", data={
         "since": "2026-02-01", "exclude_epic": "PROJ-9", "component": "TEAM",
-        "threshold": "default=0.5", "section": "flow"})
+        "threshold": "default=0.5", "year": "2025", "section": "flow"})
     assert response.status_code == 302
     assert response.headers["Location"].endswith("/alpha/?section=flow")
     scope = urd.load_scope(project.con)
@@ -268,6 +269,7 @@ def test_save_as_default_persists_every_filter():
     assert urd.stored_excluded_epics(project.con) == ["PROJ-9"]
     assert urd.stored_report_components(project.con) == ["TEAM"]
     assert urd.stored_thresholds(project.con)["default"] == 0.5
+    assert urd.stored_report_year(project.con) == "2025"
 
 
 def test_save_as_default_with_an_invalid_value_saves_nothing():
@@ -279,6 +281,18 @@ def test_save_as_default_with_an_invalid_value_saves_nothing():
     assert response.status_code == 302
     assert "since=yesterday" in response.headers["Location"]
     assert urd.load_scope(project.con) == before
+
+
+def test_save_as_default_with_an_invalid_year_saves_nothing():
+    registry = test_helpers.registry()
+    project = test_helpers.synced(registry)
+    before = urd.load_scope(project.con)
+    response = test_helpers.client(registry).post("/alpha/defaults", data={
+        "since": "2026-02-01", "year": "soon"})
+    assert response.status_code == 302
+    assert "year=soon" in response.headers["Location"]
+    assert urd.load_scope(project.con) == before
+    assert urd.stored_report_year(project.con) == ""
 
 
 def test_the_controls_offer_save_as_default():
