@@ -317,6 +317,11 @@ CREATE TABLE IF NOT EXISTS report_window (
     -- free of a COALESCE they would all have to remember.
     since DATE
 );
+CREATE TABLE IF NOT EXISTS report_year (
+    -- Zero or one row. The calendar year the Year in review section covers; empty
+    -- means the most recent year with finished work, which review_year works out.
+    year INTEGER
+);
 CREATE TABLE IF NOT EXISTS sync_errors (
     -- "at" is quoted: DuckDB classifies it as a type_function keyword, and an
     -- unquoted column of that name fails to parse.
@@ -458,6 +463,11 @@ def stored_report_components(con):
     return [n for n in (stored or "").split(",") if n]
 
 
+def stored_report_year(con):
+    row = con.execute("SELECT year FROM report_year").fetchone()
+    return "" if row is None else str(row[0])
+
+
 def components_present(con):
     """The components the mirror holds, most tickets first.
 
@@ -497,6 +507,20 @@ def set_report_window(con, since):
     # header reads, or a whole-history report keeps claiming a window.
     con.execute("UPDATE sync_state SET report_since = ?", [since])
     return since
+
+
+def set_report_year(con, year):
+    """Set the year of the Year in review section. None or empty means the default."""
+    if year not in (None, ""):
+        try:
+            year = int(year)
+        except (ValueError, TypeError):
+            raise SystemExit(f"year wants YYYY, got {year!r}") from None
+        if not 1900 <= year <= 2999:
+            raise SystemExit(f"year wants YYYY, got {year!r}")
+    con.execute("DELETE FROM report_year")
+    if year not in (None, ""):
+        con.execute("INSERT INTO report_year VALUES (?)", [year])
 
 
 def save_scope(con, **kwargs):
@@ -1330,6 +1354,27 @@ GROUP BY i.key, i.resolved;
 -- Modelling decision: cycle time runs from the first entry into start_status, so a ticket
 -- reopened months later carries the whole gap.
 
+CREATE OR REPLACE VIEW finished AS
+-- Finished is the last move into the final status of status_order (the last one that is
+-- not abandoned, since an order often ends with the dropped status), and that is still
+-- the ticket's status now. Not `resolved` or `updated`: those move when a finished
+-- ticket is reopened or merely edited. A ticket reopened and finished again counts
+-- once, at the later date.
+SELECT i.key, i.type, max(t.ts) AS finished_at
+FROM issues i
+JOIN transitions t ON t.key = i.key AND t.to_status = i.status
+WHERE i.status = (SELECT status FROM status_order
+                  WHERE status NOT IN (SELECT status FROM abandoned_status)
+                  ORDER BY pos DESC LIMIT 1)
+GROUP BY i.key, i.type;
+
+CREATE OR REPLACE VIEW review_year AS
+SELECT coalesce((SELECT year FROM report_year),
+                (SELECT max(year(finished_at)) FROM finished)) AS year;
+
+CREATE OR REPLACE VIEW finished_in_year AS
+SELECT * FROM finished WHERE year(finished_at) = (SELECT year FROM review_year);
+
 CREATE OR REPLACE VIEW rework AS
 -- A status not in status_order is excluded from rework entirely. The INNER JOINs enforce
 -- that: a transition is rework only if both endpoints have known positions and the target
@@ -1757,7 +1802,7 @@ def run_chart(con, chart, tiers=None):
 # which a test checks.
 SECTION_TABS = (("attention", "Attention today"), ("flow", "Flow over time"),
                 ("commitments", "Commitments"), ("retrospective", "Retrospective"),
-                ("capacity", "Capacity"))
+                ("year", "Year in review"), ("capacity", "Capacity"))
 SECTION_TITLES = dict(SECTION_TABS)
 
 

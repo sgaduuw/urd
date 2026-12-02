@@ -223,7 +223,7 @@ def test_attention_precedes_flow_and_commitments_in_the_report():
     con = _db()
     sections = urd.render_sections(con)
     assert [name for name, _ in sections] == [
-        'Attention today', 'Flow over time', 'Commitments', 'Retrospective',
+        'Attention today', 'Flow over time', 'Commitments', 'Retrospective', 'Year in review',
     ]
     attention = ''.join(sections[0][1])
     assert 'id="aging_wip"' in attention and 'id="carried_sprints"' in attention
